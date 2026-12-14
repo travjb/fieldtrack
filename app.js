@@ -111,8 +111,13 @@ form.addEventListener('submit', async (e) => {
   const species = speciesEl.value === 'Other' ? speciesOtherEl.value.trim() : speciesEl.value;
   if (!species) return flash('Choose a species.', true);
 
+  const now = new Date().toISOString();
   const sighting = {
-    timestamp: new Date().toISOString(),
+    uuid: crypto.randomUUID(),
+    synced: false,
+    deleted: false,
+    updatedAt: now,
+    timestamp: now,
     lat,
     lon,
     accuracy: lastAccuracy,
@@ -133,6 +138,7 @@ form.addEventListener('submit', async (e) => {
     speciesOtherEl.value = '';
     speciesEl.dispatchEvent(new Event('change'));
     await refresh();
+    Sync.run();
   } catch (err) {
     flash(`Could not save: ${err.message}`, true);
   }
@@ -147,10 +153,15 @@ function flash(text, isError = false) {
 }
 
 // ---- List ---------------------------------------------------------------
+let pendingCount = 0;
+
 async function refresh() {
-  sightings = (await DB.all()).sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  const all = await DB.all();
+  pendingCount = all.filter((s) => !s.synced).length;
+  sightings = all.filter((s) => !s.deleted).sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   renderList();
   renderMarkers();
+  renderSync();
 }
 
 function renderList() {
@@ -163,7 +174,7 @@ function renderList() {
         <span class="muted small">${formatDate(s.timestamp)}</span>
       </div>
       <div class="item-meta">
-        ${s.tag ? `Tag: ${escapeHtml(s.tag)} · ` : ''}${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}${s.accuracy != null ? ` (±${s.accuracy} m)` : ''}
+        ${s.tag ? `Tag: ${escapeHtml(s.tag)} · ` : ''}${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}${s.accuracy != null ? ` (±${s.accuracy} m)` : ''}${s.synced ? '' : ' · <span class="unsynced">Not synced</span>'}
       </div>
       ${s.notes ? `<p class="item-notes">${escapeHtml(s.notes)}</p>` : ''}
       <div class="item-actions">
@@ -180,8 +191,15 @@ listEl.addEventListener('click', async (e) => {
   const s = sightings.find((x) => x.id === id);
   if (btn.dataset.action === 'delete') {
     if (confirm(`Delete this sighting of ${s.species}?`)) {
-      await DB.remove(id);
+      if (!s.synced && !Sync.busy) {
+        // Never uploaded, so nothing to tell the server: just remove it.
+        await DB.remove(id);
+      } else {
+        // Uploaded (or uploading now): keep it as a deletion to sync.
+        await DB.put({ ...s, deleted: true, synced: false, updatedAt: new Date().toISOString() });
+      }
       await refresh();
+      Sync.run();
     }
   } else if (btn.dataset.action === 'show') {
     showView('map');
@@ -231,7 +249,7 @@ $('export-btn').addEventListener('click', () => {
   if (!sightings.length) return alert('No sightings to export.');
   const cols = ['id', 'timestamp', 'latitude', 'longitude', 'accuracy_m', 'species', 'tag', 'count', 'notes'];
   const rows = [...sightings].reverse().map((s) => [
-    s.id, s.timestamp, s.lat, s.lon, s.accuracy ?? '', s.species, s.tag, s.count, s.notes,
+    s.uuid, s.timestamp, s.lat, s.lon, s.accuracy ?? '', s.species, s.tag, s.count, s.notes,
   ]);
   const csv = [cols, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
   // BOM so Excel opens UTF-8 (accents, symbols) correctly.
@@ -250,6 +268,66 @@ function csvCell(v) {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+// ---- Sync UI ------------------------------------------------------------
+const syncPill = $('sync-pill');
+syncPill.addEventListener('click', () => showView('sync'));
+
+function renderSync() {
+  // Header pill
+  let text, cls = '';
+  if (!Sync.configured()) text = 'Sync off';
+  else if (!Sync.signedIn) { text = 'Not signed in'; cls = 'error'; }
+  else if (Sync.busy) text = 'Syncing…';
+  else if (pendingCount) { text = `${pendingCount} to sync`; cls = 'pending'; }
+  else text = 'All synced';
+  syncPill.textContent = text;
+  syncPill.className = `pill ${cls}`;
+
+  // Sync tab
+  $('sync-unconfigured').hidden = Sync.configured();
+  $('signin-form').hidden = !Sync.configured() || Sync.signedIn;
+  $('signed-in').hidden = !Sync.configured() || !Sync.signedIn;
+  if (!Sync.signedIn) return;
+  $('user-email').textContent = Sync.email || '';
+  $('sync-detail').textContent =
+    (pendingCount ? `${pendingCount} change(s) waiting to upload. ` : 'Everything is uploaded. ') +
+    (Sync.lastSync ? `Last synced ${formatDate(new Date(Sync.lastSync).toISOString())}.` : 'Not synced yet.');
+  $('sync-error').textContent = Sync.lastError || '';
+  $('sync-now').disabled = Sync.busy;
+}
+
+// After each sync attempt, re-read records (their synced flags may have changed).
+Sync.onChange(() => refresh());
+
+$('signin-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = $('signin-msg');
+  msg.textContent = 'Signing in…';
+  try {
+    await Sync.signIn($('signin-email').value.trim(), $('signin-password').value);
+    $('signin-password').value = '';
+    msg.textContent = '';
+  } catch (err) {
+    msg.textContent = err instanceof TypeError ? "Couldn't reach the server. Are you online?" : err.message;
+  }
+});
+
+$('sync-now').addEventListener('click', () => Sync.run());
+
+$('signout-btn').addEventListener('click', () => {
+  const warn = pendingCount
+    ? `${pendingCount} change(s) haven't uploaded yet. They stay on this phone and will upload after you sign in again. Sign out?`
+    : 'Sign out? Your sightings stay on this phone.';
+  if (confirm(warn)) Sync.signOut();
+});
+
+// Sync whenever there's a chance: coming back online, reopening the app, and every minute while open.
+window.addEventListener('online', () => Sync.run());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') Sync.run();
+});
+setInterval(() => { if (pendingCount) Sync.run(); }, 60_000);
+
 // ---- Helpers ------------------------------------------------------------
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) =>
@@ -260,7 +338,7 @@ function formatDate(iso) {
 }
 
 // ---- Startup ------------------------------------------------------------
-refresh();
+refresh().then(() => Sync.run());
 getLocation();
 
 // Ask the browser not to evict stored data under storage pressure.

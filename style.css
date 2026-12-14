@@ -11,6 +11,9 @@
 
 * { box-sizing: border-box; }
 
+/* Make the `hidden` attribute win over display rules like `label { display:flex }`. */
+[hidden] { display: none !important; }
+
 html, body {
   margin: 0;
   height: 100%;
@@ -39,6 +42,19 @@ header h1 { font-size: 1.15rem; margin: 0; }
   background: rgba(255,255,255,0.2);
 }
 .pill.offline { background: #c58b1b; }
+.pills { display: flex; gap: 0.4rem; }
+button.pill { border: 0; color: #fff; font: inherit; font-size: 0.75rem; cursor: pointer; }
+.pill.pending { background: #c58b1b; }
+.pill.error { background: var(--danger); }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.8rem;
+}
+.card p { margin: 0 0 0.6rem; }
+.unsynced { color: #9a6a10; font-weight: 600; }
 
 .tabs {
   display: flex;

@@ -14,13 +14,17 @@
 <body>
   <header>
     <h1>FieldTrack</h1>
-    <span id="net-status" class="pill"></span>
+    <div class="pills">
+      <button id="sync-pill" class="pill" type="button"></button>
+      <span id="net-status" class="pill"></span>
+    </div>
   </header>
 
   <nav class="tabs" role="tablist">
     <button role="tab" data-view="record" aria-selected="true">Record</button>
     <button role="tab" data-view="map" aria-selected="false">Map</button>
     <button role="tab" data-view="list" aria-selected="false">List <span id="count-badge"></span></button>
+    <button role="tab" data-view="sync" aria-selected="false">Sync</button>
   </nav>
 
   <main>
@@ -74,10 +78,38 @@
       <ul id="sighting-list"></ul>
       <p id="empty-msg" class="muted">No sightings yet.</p>
     </section>
+
+    <!-- Sync -->
+    <section id="view-sync" class="view">
+      <p class="muted">Sightings are always saved on this phone first, then uploaded whenever the app is open and online.</p>
+
+      <div id="sync-unconfigured" class="card" hidden>
+        <p>Sync isn't set up yet. Add your Supabase project URL and key to <code>config.js</code>.</p>
+      </div>
+
+      <form id="signin-form" class="card" hidden>
+        <label>Email <input id="signin-email" type="email" autocomplete="username" required></label>
+        <label>Password <input id="signin-password" type="password" autocomplete="current-password" required></label>
+        <button type="submit" class="primary">Sign in</button>
+        <p id="signin-msg" class="msg error" role="status"></p>
+      </form>
+
+      <div id="signed-in" class="card" hidden>
+        <p>Signed in as <strong id="user-email"></strong></p>
+        <p id="sync-detail"></p>
+        <p id="sync-error" class="msg error" role="status"></p>
+        <div class="row">
+          <button id="sync-now" class="primary" type="button">Sync now</button>
+          <button id="signout-btn" class="secondary" type="button">Sign out</button>
+        </div>
+      </div>
+    </section>
   </main>
 
   <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="config.js"></script>
   <script src="db.js"></script>
+  <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
