@@ -1,9 +1,12 @@
 """FieldTrack daily backup + keep-alive (Windows, Python standard library only).
 
-Signs in to Supabase as you and downloads every sighting to a dated CSV and
-JSON file. A new dated copy is only written when the data has changed, and
-backups are never deleted, so every version is kept. Signing in daily also
-counts as activity, so the free Supabase project doesn't get paused.
+Signs in to Supabase as you and updates one growing backup,
+sightings-all.csv (for Excel) and sightings-all.json. Nothing is ever removed
+from it: new sightings are added, changes are updated, and any sighting that
+disappears from Supabase is kept and marked missing_from_server = True. Before
+each change the previous version is saved as sightings-all.previous.*.
+Signing in daily also counts as activity, so the free Supabase project
+doesn't get paused.
 
   First time (in a normal PowerShell window, so it can ask for your password):
       py tools\\backup.py --setup
@@ -22,6 +25,7 @@ import getpass
 import json
 import os
 import re
+import shutil
 import sys
 import urllib.error
 import urllib.request
@@ -31,8 +35,10 @@ PROJECT = Path(__file__).resolve().parent.parent
 BACKUP_DIR = Path(os.environ["USERPROFILE"]) / "Documents" / "FieldTrack Backups"
 CRED_FILE = Path(os.environ["LOCALAPPDATA"]) / "FieldTrack" / "login.bin"
 PAGE = 1000
+MASTER = "sightings-all"
 COLUMNS = ["id", "observed_at", "lat", "lon", "accuracy_m", "species", "tag",
            "count", "notes", "deleted", "received_at"]
+EXTRA_COLUMNS = ["missing_from_server", "first_backed_up"]
 
 
 # ---- Windows DPAPI encryption ---------------------------------------------
@@ -99,24 +105,56 @@ def write_atomic(path: Path, write):
     os.replace(tmp, path)
 
 
-def latest_json():
-    """The most recent earlier backup (by date in the filename), or None."""
-    today = f"sightings-{dt.date.today().isoformat()}.json"
-    older = sorted(p for p in BACKUP_DIR.glob("sightings-*.json") if p.name != today)
-    return older[-1] if older else None
+def load_master():
+    """Rows already backed up, keyed by id. On the first run after switching to
+    the single-file backup, seed it from any older dated backups (oldest first,
+    so newer values win) so nothing already saved is lost."""
+    master = BACKUP_DIR / f"{MASTER}.json"
+    if master.exists():
+        return {r["id"]: r for r in json.loads(master.read_text(encoding="utf-8"))}
+    rows = {}
+    for p in sorted(BACKUP_DIR.glob("sightings-????-??-??.json")):
+        for r in json.loads(p.read_text(encoding="utf-8")):
+            r.setdefault("first_backed_up", p.stem.split("-", 1)[1])
+            r["missing_from_server"] = False
+            rows[r["id"]] = {**rows.get(r["id"], {}), **r}
+    return rows
 
 
-def save(rows):
-    """Save today's backup, unless the data is identical to the last one.
-    Backups are never deleted, so every version of the data is kept."""
+def merge(master, server_rows):
+    """Add new sightings, update changed ones, and keep (flagged) any that are
+    no longer on the server. Returns (merged rows, count newly missing)."""
+    today = dt.date.today().isoformat()
+    on_server = {r["id"]: r for r in server_rows}
+    out, newly_missing = {}, 0
+    for sid, r in on_server.items():
+        old = master.get(sid, {})
+        out[sid] = {**r, "missing_from_server": False,
+                    "first_backed_up": old.get("first_backed_up", today)}
+    for sid, old in master.items():
+        if sid not in on_server:
+            if not old.get("missing_from_server"):
+                newly_missing += 1
+            out[sid] = {**old, "missing_from_server": True}
+    rows = sorted(out.values(), key=lambda r: (r.get("observed_at") or "", r["id"]))
+    return rows, newly_missing
+
+
+def save(server_rows):
+    """Update the single growing backup. Returns (rows, changed, newly_missing)."""
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = dt.date.today().isoformat()
+    rows, newly_missing = merge(load_master(), server_rows)
     text = json.dumps(rows, indent=1, ensure_ascii=False)
+    master_json = BACKUP_DIR / f"{MASTER}.json"
+    master_csv = BACKUP_DIR / f"{MASTER}.csv"
 
-    prev = latest_json()
-    if prev and not (BACKUP_DIR / f"sightings-{stamp}.json").exists():
-        if prev.read_text(encoding="utf-8") == text:
-            return prev.name  # unchanged since last backup
+    if master_json.exists() and master_json.read_text(encoding="utf-8") == text:
+        return rows, False, newly_missing
+
+    # Safety copy of the last good version before overwriting it.
+    for src in (master_json, master_csv):
+        if src.exists():
+            shutil.copy2(src, src.with_name(f"{MASTER}.previous{src.suffix}"))
 
     def write_json(p):
         p.write_text(text, encoding="utf-8")
@@ -124,13 +162,13 @@ def save(rows):
     def write_csv(p):
         # utf-8-sig so Excel shows accents and symbols correctly.
         with p.open("w", newline="", encoding="utf-8-sig") as f:
-            w = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction="ignore")
+            w = csv.DictWriter(f, fieldnames=COLUMNS + EXTRA_COLUMNS, extrasaction="ignore")
             w.writeheader()
             w.writerows(rows)
 
-    write_atomic(BACKUP_DIR / f"sightings-{stamp}.json", write_json)
-    write_atomic(BACKUP_DIR / f"sightings-{stamp}.csv", write_csv)
-    return None
+    write_atomic(master_json, write_json)
+    write_atomic(master_csv, write_csv)
+    return rows, True, newly_missing
 
 
 def log(msg):
@@ -162,14 +200,16 @@ def run():
         cred = json.loads(_dpapi(CRED_FILE.read_bytes(), False))
         url, key = read_config()
         token = sign_in(url, key, cred["email"], cred["password"])
-        rows = fetch_all(url, key, token)
-        unchanged = save(rows)
-        current = sum(1 for r in rows if not r.get("deleted"))
-        summary = f"{len(rows)} rows ({current} current, {len(rows) - current} deleted)"
-        if unchanged:
-            log(f"OK  {summary}, no changes since {unchanged}, nothing new saved")
-        else:
-            log(f"OK  {summary} -> {BACKUP_DIR}")
+        rows, changed, newly_missing = save(fetch_all(url, key, token))
+        missing = sum(1 for r in rows if r["missing_from_server"])
+        deleted = sum(1 for r in rows if r.get("deleted") and not r["missing_from_server"])
+        current = len(rows) - missing - deleted
+        summary = f"{len(rows)} sightings backed up ({current} current, {deleted} deleted in app"
+        summary += f", {missing} missing from server)" if missing else ")"
+        log(f"OK  {summary}" + ("" if changed else ", no changes"))
+        if newly_missing:
+            log(f"WARNING  {newly_missing} sighting(s) have disappeared from Supabase since the last "
+                f"backup. They are kept in {MASTER}.csv with missing_from_server = True.")
     except Exception as e:
         log(f"FAILED  {e}")
         sys.exit(1)
