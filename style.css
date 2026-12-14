@@ -1,0 +1,152 @@
+:root {
+  --green: #2f5d3a;
+  --green-dark: #224529;
+  --bg: #f5f4ef;
+  --card: #fff;
+  --text: #1d1f1c;
+  --muted: #6b6f68;
+  --border: #d6d6cf;
+  --danger: #a3332b;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+body { display: flex; flex-direction: column; }
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 1rem;
+  padding-top: calc(0.6rem + env(safe-area-inset-top));
+  background: var(--green);
+  color: #fff;
+}
+header h1 { font-size: 1.15rem; margin: 0; }
+
+.pill {
+  font-size: 0.75rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.2);
+}
+.pill.offline { background: #c58b1b; }
+
+.tabs {
+  display: flex;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+.tabs button {
+  flex: 1;
+  padding: 0.8rem 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 3px solid transparent;
+  cursor: pointer;
+}
+.tabs button[aria-selected="true"] {
+  color: var(--green);
+  border-bottom-color: var(--green);
+}
+#count-badge:not(:empty) {
+  display: inline-block;
+  min-width: 1.4em;
+  padding: 0 0.35em;
+  border-radius: 999px;
+  background: var(--green);
+  color: #fff;
+  font-size: 0.75rem;
+}
+
+main { flex: 1; overflow: auto; }
+
+.view { display: none; padding: 1rem; max-width: 640px; margin: 0 auto; }
+.view.active { display: block; }
+#view-map.active { display: flex; flex-direction: column; max-width: none; height: 100%; padding: 0; }
+#view-map .small { padding: 0.4rem 1rem; margin: 0; }
+#map { flex: 1; min-height: 300px; }
+
+form { display: flex; flex-direction: column; gap: 0.9rem; }
+
+fieldset {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem 0.8rem;
+  margin: 0;
+  background: var(--card);
+}
+legend { font-weight: 600; padding: 0 0.3rem; }
+
+label { display: flex; flex-direction: column; gap: 0.3rem; font-weight: 600; font-size: 0.9rem; flex: 1; }
+label.narrow { flex: 0 0 6.5rem; }
+
+.row { display: flex; gap: 0.75rem; align-items: flex-end; }
+.gps-row { margin-top: 0.6rem; align-items: center; flex-wrap: wrap; }
+
+input, select, textarea {
+  font: inherit;
+  font-weight: 400;
+  padding: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  width: 100%;
+}
+textarea { resize: vertical; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--green); outline-offset: -1px; }
+
+button { font: inherit; cursor: pointer; border-radius: 6px; }
+button.primary {
+  background: var(--green);
+  color: #fff;
+  border: 0;
+  padding: 0.8rem 1rem;
+  font-weight: 600;
+}
+button.primary:active { background: var(--green-dark); }
+button.secondary {
+  background: #fff;
+  color: var(--green);
+  border: 1px solid var(--green);
+  padding: 0.5rem 0.8rem;
+}
+button.danger {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--danger);
+  padding: 0.3rem 0.6rem;
+  font-size: 0.85rem;
+}
+
+.muted { color: var(--muted); }
+.small { font-size: 0.8rem; }
+.msg { margin: 0; min-height: 1.2em; font-weight: 600; color: var(--green); }
+.msg.error { color: var(--danger); }
+
+.list-actions { display: flex; justify-content: flex-end; margin-bottom: 0.8rem; }
+
+#sighting-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+#sighting-list li {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.7rem 0.8rem;
+}
+.item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+.item-head strong { font-size: 1rem; }
+.item-meta { font-size: 0.82rem; color: var(--muted); margin-top: 0.2rem; }
+.item-notes { margin: 0.4rem 0 0; font-size: 0.9rem; white-space: pre-wrap; }
+.item-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+.item-actions .link { background: none; border: 0; color: var(--green); padding: 0.3rem 0; font-size: 0.85rem; text-decoration: underline; }

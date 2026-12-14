@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>FieldTrack</title>
+  <meta name="theme-color" content="#2f5d3a">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>FieldTrack</h1>
+    <span id="net-status" class="pill"></span>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-view="record" aria-selected="true">Record</button>
+    <button role="tab" data-view="map" aria-selected="false">Map</button>
+    <button role="tab" data-view="list" aria-selected="false">List <span id="count-badge"></span></button>
+  </nav>
+
+  <main>
+    <!-- Record -->
+    <section id="view-record" class="view active">
+      <form id="sighting-form" autocomplete="off">
+        <fieldset class="loc">
+          <legend>Location</legend>
+          <div class="row">
+            <label>Latitude <input id="lat" name="lat" type="number" step="any" inputmode="decimal" required></label>
+            <label>Longitude <input id="lon" name="lon" type="number" step="any" inputmode="decimal" required></label>
+          </div>
+          <div class="row gps-row">
+            <button type="button" id="gps-btn" class="secondary">Get GPS location</button>
+            <span id="gps-status" class="muted"></span>
+          </div>
+        </fieldset>
+
+        <label>Species
+          <select id="species" name="species" required></select>
+        </label>
+        <label id="species-other-wrap" hidden>Other species
+          <input id="species-other" name="speciesOther" type="text">
+        </label>
+
+        <div class="row">
+          <label>Tag / ID <input id="tag" name="tag" type="text" placeholder="optional"></label>
+          <label class="narrow">Count <input id="count" name="count" type="number" min="1" step="1" value="1" inputmode="numeric" required></label>
+        </div>
+
+        <label>Notes
+          <textarea id="notes" name="notes" rows="3" placeholder="Behaviour, habitat, weather…"></textarea>
+        </label>
+
+        <button type="submit" class="primary">Save sighting</button>
+        <p id="save-msg" class="msg" role="status"></p>
+      </form>
+    </section>
+
+    <!-- Map -->
+    <section id="view-map" class="view">
+      <div id="map"></div>
+      <p class="muted small">Map tiles need internet the first time; areas you've viewed are cached for offline use.</p>
+    </section>
+
+    <!-- List -->
+    <section id="view-list" class="view">
+      <div class="list-actions">
+        <button id="export-btn" class="primary">Export CSV</button>
+      </div>
+      <ul id="sighting-list"></ul>
+      <p id="empty-msg" class="muted">No sightings yet.</p>
+    </section>
+  </main>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="db.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
