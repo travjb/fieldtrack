@@ -34,11 +34,12 @@
         <fieldset class="loc">
           <legend>Location</legend>
           <div class="row">
-            <label>Latitude <input id="lat" name="lat" type="number" step="any" inputmode="decimal" required></label>
-            <label>Longitude <input id="lon" name="lon" type="number" step="any" inputmode="decimal" required></label>
+            <label>Latitude <input id="lat" name="lat" type="text" readonly tabindex="-1" placeholder="Waiting for GPS…"></label>
+            <label>Longitude <input id="lon" name="lon" type="text" readonly tabindex="-1" placeholder="Waiting for GPS…"></label>
           </div>
           <div class="row gps-row">
-            <button type="button" id="gps-btn" class="secondary">Get GPS location</button>
+            <button type="button" id="gps-btn" class="secondary" hidden>Retry GPS</button>
+            <button type="button" id="use-gps-btn" class="secondary" hidden>Use my GPS location</button>
             <span id="gps-status" class="muted"></span>
           </div>
         </fieldset>
@@ -67,7 +68,12 @@
     <!-- Map -->
     <section id="view-map" class="view">
       <div id="map"></div>
-      <p class="muted small">Map tiles need internet the first time; areas you've viewed are cached for offline use.</p>
+      <div class="offline-bar">
+        <button type="button" id="save-area-btn" class="secondary">Save this area for offline</button>
+        <button type="button" id="clear-areas-btn" class="link" hidden>Delete saved areas</button>
+        <span id="offline-status" class="muted small"></span>
+      </div>
+      <p class="muted small">Tap the map to record a sighting at that spot. Areas you've viewed are also cached for offline use.</p>
     </section>
 
     <!-- List -->

@@ -166,3 +166,25 @@ button.danger {
 .item-notes { margin: 0.4rem 0 0; font-size: 0.9rem; white-space: pre-wrap; }
 .item-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
 .item-actions .link { background: none; border: 0; color: var(--green); padding: 0.3rem 0; font-size: 0.85rem; text-decoration: underline; }
+
+/* Map "centre on my location" button */
+.locate-btn {
+  width: 34px; height: 34px; padding: 0;
+  background: #fff; color: #555; font-size: 20px; line-height: 1;
+  cursor: pointer; border: 2px solid rgba(0,0,0,0.2);
+}
+.locate-btn.active { color: #1a73e8; }
+
+/* Coordinates come from GPS only: show them as read-only values */
+#lat[readonly], #lon[readonly] { background: #f2f4f5; color: #333; cursor: default; }
+
+/* Pin dropped by tapping the map */
+.pick-pin {
+  background: #f57c00; border: 3px solid #fff; border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(0,0,0,0.35);
+}
+.pick-record { margin-top: 0.4rem; }
+
+/* Save-for-offline bar under the map */
+.offline-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem 0; }
+.offline-bar .small { padding: 0; }

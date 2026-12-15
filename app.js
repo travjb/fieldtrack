@@ -71,43 +71,100 @@ speciesEl.addEventListener('change', () => {
 });
 
 // ---- GPS ----------------------------------------------------------------
-function getLocation() {
+// The location is tracked continuously and fills the (read-only) lat/lon,
+// unless a point has been picked on the map. The retry button only appears
+// when GPS has failed.
+let myPos = null;        // latest fix: { lat, lon, accuracy }
+let pickedPos = null;    // point tapped on the map: { lat, lon }
+let watchId = null;
+const useGpsBtn = $('use-gps-btn');
+
+function startGps() {
   if (!('geolocation' in navigator)) {
-    gpsStatus.textContent = 'GPS not available — enter coordinates manually.';
+    gpsStatus.textContent = 'GPS not available on this device.';
     return;
   }
-  gpsStatus.textContent = 'Getting location…';
-  gpsBtn.disabled = true;
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      latEl.value = pos.coords.latitude.toFixed(6);
-      lonEl.value = pos.coords.longitude.toFixed(6);
-      lastAccuracy = Math.round(pos.coords.accuracy);
-      gpsStatus.textContent = `±${lastAccuracy} m`;
-      gpsBtn.disabled = false;
-    },
-    (err) => {
-      gpsStatus.textContent = `Location failed: ${err.message}. Enter manually or retry.`;
-      gpsBtn.disabled = false;
-    },
-    { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
-  );
+  if (watchId !== null) return;
+  gpsBtn.hidden = true;
+  if (!myPos) gpsStatus.textContent = 'Getting location…';
+  watchId = navigator.geolocation.watchPosition(onFix, onGpsError,
+    { enableHighAccuracy: true, timeout: 30000, maximumAge: 0 });
 }
-gpsBtn.addEventListener('click', getLocation);
-// Typing coordinates by hand means the GPS accuracy no longer applies.
-[latEl, lonEl].forEach((el) => el.addEventListener('input', () => {
+
+function stopGps() {
+  if (watchId === null) return;
+  navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+}
+
+function onFix(pos) {
+  myPos = {
+    lat: pos.coords.latitude,
+    lon: pos.coords.longitude,
+    accuracy: Math.round(pos.coords.accuracy),
+  };
+  gpsBtn.hidden = true;
+  if (!pickedPos) fillFormFromGps();
+  renderMyLocation();
+}
+
+function onGpsError(err) {
+  if (err.code === err.TIMEOUT && myPos) return; // keep the last fix, keep watching
+  gpsBtn.hidden = false;
+  stopGps();
+  if (pickedPos) return; // the picked point is in use; don't overwrite its status
+  gpsStatus.textContent = err.code === err.PERMISSION_DENIED
+    ? 'Location permission denied — allow it in your browser settings, then retry.'
+    : `Location failed: ${err.message}`;
+}
+
+function fillFormFromGps() {
+  if (!myPos) {
+    latEl.value = lonEl.value = '';
+    lastAccuracy = null;
+    gpsStatus.textContent = 'Getting location…';
+    return;
+  }
+  latEl.value = myPos.lat.toFixed(6);
+  lonEl.value = myPos.lon.toFixed(6);
+  lastAccuracy = myPos.accuracy;
+  gpsStatus.textContent = `Live GPS · ±${lastAccuracy} m`;
+}
+
+gpsBtn.addEventListener('click', () => {
+  stopGps();
+  startGps();
+});
+
+function usePickedPoint(lat, lon) {
+  pickedPos = { lat, lon };
+  latEl.value = lat.toFixed(6);
+  lonEl.value = lon.toFixed(6);
   lastAccuracy = null;
-  gpsStatus.textContent = 'Manual entry';
-}));
+  gpsStatus.textContent = 'Picked on map';
+  useGpsBtn.hidden = false;
+}
+
+function useGps() {
+  pickedPos = null;
+  useGpsBtn.hidden = true;
+  clearPickMarker();
+  fillFormFromGps();
+}
+useGpsBtn.addEventListener('click', useGps);
+
+// Save battery: stop GPS while the app is in the background, resume on return.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') startGps();
+  else stopGps();
+});
 
 // ---- Save ---------------------------------------------------------------
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const lat = parseFloat(latEl.value);
-  const lon = parseFloat(lonEl.value);
-  if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180)) {
-    return flash('Latitude/longitude out of range.', true);
-  }
+  const pos = pickedPos || myPos;
+  if (!pos) return flash('No GPS location yet — wait for a fix, or pick a point on the map.', true);
+  const { lat, lon } = pos;
   const species = speciesEl.value === 'Other' ? speciesOtherEl.value.trim() : speciesEl.value;
   if (!species) return flash('Choose a species.', true);
 
@@ -202,6 +259,7 @@ listEl.addEventListener('click', async (e) => {
       Sync.run();
     }
   } else if (btn.dataset.action === 'show') {
+    setFollow(false);
     showView('map');
     map.setView([s.lat, s.lon], 16);
     const m = markerLayer.getLayers().find((l) => l.options.sightingId === id);
@@ -212,13 +270,221 @@ listEl.addEventListener('click', async (e) => {
 // ---- Map ----------------------------------------------------------------
 function initMap() {
   if (map) return;
-  map = L.map('map').setView(DEFAULT_CENTER, DEFAULT_ZOOM);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '&copy; OpenStreetMap contributors',
-  }).addTo(map);
+  map = L.map('map', { maxZoom: 19 }).setView(DEFAULT_CENTER, DEFAULT_ZOOM);
+  const layers = {};
+  for (const [name, b] of Object.entries(BASEMAPS)) {
+    layers[name] = L.tileLayer(b.url, {
+      maxZoom: 19, maxNativeZoom: b.maxNativeZoom, attribution: b.attribution, crossOrigin: true,
+    });
+  }
+  const saved = localStorage.getItem('basemap');
+  currentBasemap = BASEMAPS[saved] ? saved : 'Satellite';
+  layers[currentBasemap].addTo(map);
+  L.control.layers(layers, null, { position: 'topright' }).addTo(map);
+  map.on('baselayerchange', (e) => {
+    currentBasemap = e.name;
+    localStorage.setItem('basemap', e.name);
+    updateOfflineUi();
+  });
   markerLayer = L.layerGroup().addTo(map);
+  // Dragging the map stops it following you; the locate button turns it back on.
+  map.on('dragstart', () => setFollow(false));
+  // Tapping the map drops a pin you can record a sighting at. A tap that just
+  // closes an open popup doesn't count.
+  map.on('popupclose', () => { popupClosedAt = Date.now(); });
+  map.on('click', (e) => {
+    if (Date.now() - popupClosedAt < 400) return;
+    showPickMarker(e.latlng);
+  });
+  locateControl.addTo(map);
   renderMarkers();
+  renderMyLocation();
+  updateOfflineUi();
+}
+
+// ---- Base maps & offline areas ------------------------------------------
+// Tiles you look at are cached automatically (see sw.js). "Save this area"
+// also downloads every tile in the current view, down to street level, into
+// a separate cache that is never trimmed — for working with no signal.
+const BASEMAPS = {
+  Satellite: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics',
+    maxNativeZoom: 18,
+    downloadable: true,
+  },
+  Street: {
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors',
+    maxNativeZoom: 19,
+    downloadable: false, // OpenStreetMap's tile policy forbids bulk downloading
+  },
+};
+const OFFLINE_CACHE = 'fieldtrack-offline-tiles';
+const OFFLINE_MAX_ZOOM = 18;
+const OFFLINE_MAX_TILES = 8000;
+let currentBasemap = 'Satellite';
+let downloading = false;
+
+const saveAreaBtn = $('save-area-btn');
+const clearAreasBtn = $('clear-areas-btn');
+const offlineStatus = $('offline-status');
+
+function tilesForView() {
+  const b = map.getBounds();
+  const urls = [];
+  const from = Math.max(map.getZoom() - 3, 1);
+  for (let z = from; z <= OFFLINE_MAX_ZOOM; z++) {
+    const n = 2 ** z;
+    const x0 = lon2tile(b.getWest(), n), x1 = lon2tile(b.getEast(), n);
+    const y0 = lat2tile(b.getNorth(), n), y1 = lat2tile(b.getSouth(), n);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+      urls.push(BASEMAPS[currentBasemap].url
+        .replace('{s}', 'a').replace('{z}', z).replace('{x}', x).replace('{y}', y));
+    }
+    if (urls.length > OFFLINE_MAX_TILES) break;
+  }
+  return urls;
+}
+function lon2tile(lon, n) { return Math.min(n - 1, Math.max(0, Math.floor((lon + 180) / 360 * n))); }
+function lat2tile(lat, n) {
+  const r = lat * Math.PI / 180;
+  return Math.min(n - 1, Math.max(0, Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n)));
+}
+
+saveAreaBtn.addEventListener('click', async () => {
+  if (downloading) { downloading = false; return; } // second press cancels
+  const urls = tilesForView();
+  if (urls.length > OFFLINE_MAX_TILES) {
+    offlineStatus.textContent = 'That area is too big to save in one go — zoom in a bit and try again.';
+    return;
+  }
+  const estMb = Math.round(urls.length * 0.025);
+  if (!confirm(`Download ${urls.length} satellite tiles (about ${estMb} MB) for this area?`)) return;
+
+  downloading = true;
+  saveAreaBtn.textContent = 'Cancel download';
+  const cache = await caches.open(OFFLINE_CACHE);
+  let done = 0, failed = 0, next = 0;
+  async function worker() {
+    while (downloading && next < urls.length) {
+      const url = urls[next++];
+      try {
+        if (!(await cache.match(url, { ignoreVary: true }))) {
+          const res = await fetch(url, { mode: 'cors' });
+          if (res.ok) await cache.put(url, res); else failed++;
+        }
+      } catch { failed++; }
+      done++;
+      offlineStatus.textContent = `Downloading… ${done} / ${urls.length}`;
+    }
+  }
+  await Promise.all(Array.from({ length: 6 }, worker));
+  const cancelled = !downloading;
+  downloading = false;
+  saveAreaBtn.textContent = 'Save this area for offline';
+  offlineStatus.textContent = cancelled
+    ? `Stopped. ${done - failed} tiles saved.`
+    : `Saved ${done - failed} tiles` + (failed ? ` (${failed} failed — try again with signal)` : '') + '.';
+  updateOfflineUi(false);
+});
+
+clearAreasBtn.addEventListener('click', async () => {
+  if (!confirm('Delete all saved offline map areas?')) return;
+  await caches.delete(OFFLINE_CACHE);
+  offlineStatus.textContent = 'Offline areas deleted.';
+  updateOfflineUi(false);
+});
+
+async function updateOfflineUi(setStatus = true) {
+  const ok = BASEMAPS[currentBasemap].downloadable;
+  saveAreaBtn.disabled = !ok && !downloading;
+  const cache = await caches.open(OFFLINE_CACHE);
+  const count = (await cache.keys()).length;
+  clearAreasBtn.hidden = count === 0;
+  if (!setStatus || downloading) return;
+  offlineStatus.textContent = !ok
+    ? 'Switch to Satellite to save an area for offline use.'
+    : count ? `${count} tiles saved for offline use.` : 'Nothing saved for offline use yet.';
+}
+
+// ---- Picking a point on the map -----------------------------------------
+let pickMarker = null;
+let popupClosedAt = 0;
+const pickIcon = L.divIcon({ className: 'pick-pin', iconSize: [22, 22], iconAnchor: [11, 11], popupAnchor: [0, -12] });
+
+function showPickMarker(latlng) {
+  clearPickMarker();
+  const box = document.createElement('div');
+  box.innerHTML = `<strong>${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}</strong><br>` +
+    '<button type="button" class="pick-record">Record sighting here</button> ' +
+    '<button type="button" class="link pick-cancel">Cancel</button>';
+  box.querySelector('.pick-record').addEventListener('click', () => {
+    usePickedPoint(latlng.lat, latlng.lng);
+    map.closePopup();
+    showView('record');
+    speciesEl.focus();
+  });
+  box.querySelector('.pick-cancel').addEventListener('click', () => {
+    if (pickedPos) useGps(); else clearPickMarker();
+  });
+  pickMarker = L.marker(latlng, { icon: pickIcon }).bindPopup(box).addTo(map);
+  pickMarker.openPopup();
+}
+
+function clearPickMarker() {
+  if (pickMarker) { pickMarker.remove(); pickMarker = null; }
+}
+
+// ---- "You are here" on the map ------------------------------------------
+let mapFollows = true;
+let myDot, myAccuracyCircle;
+
+const locateControl = L.control({ position: 'topleft' });
+locateControl.onAdd = () => {
+  const btn = L.DomUtil.create('button', 'locate-btn leaflet-bar');
+  btn.type = 'button';
+  btn.title = 'Centre on my location';
+  btn.setAttribute('aria-label', 'Centre on my location');
+  btn.innerHTML = '&#9678;';
+  if (mapFollows) btn.classList.add('active');
+  L.DomEvent.disableClickPropagation(btn);
+  L.DomEvent.on(btn, 'click', () => {
+    setFollow(true);
+    if (myPos) map.setView([myPos.lat, myPos.lon], Math.max(map.getZoom(), 16));
+    else { gpsStatus.textContent = 'Getting location…'; startGps(); }
+  });
+  return btn;
+};
+
+function setFollow(on) {
+  mapFollows = on;
+  const btn = document.querySelector('.locate-btn');
+  if (btn) btn.classList.toggle('active', on);
+}
+
+function renderMyLocation() {
+  if (!map || !myPos) return;
+  const ll = [myPos.lat, myPos.lon];
+  if (!myDot) {
+    myAccuracyCircle = L.circle(ll, {
+      radius: myPos.accuracy, color: '#1a73e8', weight: 1, fillOpacity: 0.12, interactive: false,
+    }).addTo(map);
+    myDot = L.circleMarker(ll, {
+      radius: 8, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1,
+      bubblingMouseEvents: false,
+    }).bindPopup('You are here').addTo(map);
+  } else {
+    myDot.setLatLng(ll);
+    myAccuracyCircle.setLatLng(ll).setRadius(myPos.accuracy);
+  }
+  if (mapFollows && isMapVisible()) {
+    map.setView(ll, Math.max(map.getZoom(), 15), { animate: true });
+  }
+}
+
+function isMapVisible() {
+  return document.getElementById('view-map').classList.contains('active');
 }
 
 function renderMarkers() {
@@ -235,6 +501,10 @@ function renderMarkers() {
 }
 
 function fitToSightings() {
+  if (mapFollows && myPos) {
+    map.setView([myPos.lat, myPos.lon], Math.max(map.getZoom(), 15));
+    return;
+  }
   if (!sightings.length) {
     const lat = parseFloat(latEl.value), lon = parseFloat(lonEl.value);
     if (!isNaN(lat) && !isNaN(lon)) map.setView([lat, lon], 14);
@@ -339,7 +609,7 @@ function formatDate(iso) {
 
 // ---- Startup ------------------------------------------------------------
 refresh().then(() => Sync.run());
-getLocation();
+startGps();
 
 // Ask the browser not to evict stored data under storage pressure.
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();

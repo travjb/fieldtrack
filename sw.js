@@ -1,8 +1,9 @@
 // Bump VERSION whenever you change any app file so phones pick up the update.
-const VERSION = 'v3';
+const VERSION = 'v6';
 const APP_CACHE = `fieldtrack-app-${VERSION}`;
 const TILE_CACHE = 'fieldtrack-tiles';
 const MAX_TILES = 2000;
+const OFFLINE_CACHE = 'fieldtrack-offline-tiles'; // filled by app.js, never trimmed
 
 const APP_FILES = [
   './',
@@ -43,7 +44,11 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
 
   // Map tiles: cache-first, saving every tile viewed so those areas work offline.
-  if (url.hostname.endsWith('tile.openstreetmap.org')) {
+  // Only the map's own image requests; the app's "save this area" downloads
+  // (plain fetch(), destination '') store themselves in the offline cache.
+  const isTile = url.hostname.endsWith('tile.openstreetmap.org') ||
+    url.hostname === 'server.arcgisonline.com';
+  if (isTile && req.destination === 'image') {
     event.respondWith(tileFetch(req));
     return;
   }
@@ -59,8 +64,12 @@ self.addEventListener('fetch', (event) => {
 });
 
 async function tileFetch(req) {
+  // Areas saved for offline use first, then tiles cached from browsing.
+  const saved = await caches.open(OFFLINE_CACHE);
+  const savedHit = await saved.match(req.url, { ignoreVary: true });
+  if (savedHit) return savedHit;
   const cache = await caches.open(TILE_CACHE);
-  const hit = await cache.match(req);
+  const hit = await cache.match(req, { ignoreVary: true });
   if (hit) return hit;
   try {
     const res = await fetch(req);
