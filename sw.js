@@ -1,5 +1,5 @@
 // Bump VERSION whenever you change any app file so phones pick up the update.
-const VERSION = 'v13';
+const VERSION = 'v14';
 const APP_CACHE = `fieldtrack-app-${VERSION}`;
 const TILE_CACHE = 'fieldtrack-tiles';
 const MAX_TILES = 2000;
@@ -26,7 +26,10 @@ const APP_FILES = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(APP_CACHE).then((c) => c.addAll(APP_FILES)));
+  // cache: 'reload' skips the browser's HTTP cache (GitHub Pages lets it keep
+  // files for 10 minutes), so an update never stores stale copies of old files.
+  event.waitUntil(caches.open(APP_CACHE).then((c) =>
+    c.addAll(APP_FILES.map((f) => new Request(f, { cache: 'reload' })))));
   self.skipWaiting();
 });
 

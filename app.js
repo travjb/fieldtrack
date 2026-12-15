@@ -709,4 +709,14 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch((err) => console.warn('SW registration failed', err));
+  // When an update has installed, reload once so it shows straight away
+  // (not only the next time the app is opened). Skipped on first install.
+  if (navigator.serviceWorker.controller) {
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloaded) return;
+      reloaded = true;
+      location.reload();
+    });
+  }
 }
