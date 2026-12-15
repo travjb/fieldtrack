@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>FieldTrack</title>
-  <meta name="theme-color" content="#2f5d3a">
+  <meta name="theme-color" content="#24432f">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -12,105 +12,144 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <h1>FieldTrack</h1>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-name">FieldTrack</span>
+      <span class="brand-site">Mhara River Camp</span>
+    </div>
     <div class="pills">
+      <span id="net-status" class="pill offline" hidden>No signal</span>
       <button id="sync-pill" class="pill" type="button"></button>
-      <span id="net-status" class="pill"></span>
     </div>
   </header>
 
-  <nav class="tabs" role="tablist">
-    <button role="tab" data-view="record" aria-selected="true">Record</button>
-    <button role="tab" data-view="map" aria-selected="false">Map</button>
-    <button role="tab" data-view="list" aria-selected="false">List <span id="count-badge"></span></button>
-    <button role="tab" data-view="sync" aria-selected="false">Sync</button>
-  </nav>
+  <div id="toast" class="toast" role="status" hidden></div>
 
   <main>
     <!-- Record -->
     <section id="view-record" class="view active">
-      <form id="sighting-form" autocomplete="off">
-        <fieldset class="loc">
-          <legend>Location</legend>
-          <div class="row">
-            <label>Latitude <input id="lat" name="lat" type="text" readonly tabindex="-1" placeholder="Waiting for GPS…"></label>
-            <label>Longitude <input id="lon" name="lon" type="text" readonly tabindex="-1" placeholder="Waiting for GPS…"></label>
-          </div>
-          <div class="row gps-row">
-            <button type="button" id="gps-btn" class="secondary" hidden>Retry GPS</button>
-            <button type="button" id="use-gps-btn" class="secondary" hidden>Use my GPS location</button>
-            <span id="gps-status" class="muted"></span>
-          </div>
-        </fieldset>
+      <form id="sighting-form" autocomplete="off" novalidate>
 
-        <label>Species
-          <select id="species" name="species" required></select>
-        </label>
-        <label id="species-other-wrap" hidden>Other species
-          <input id="species-other" name="speciesOther" type="text">
-        </label>
+        <div class="card loc-card">
+          <div class="segmented" role="radiogroup" aria-label="Where was the animal?">
+            <button type="button" role="radio" data-mode="here" aria-checked="true">Where I am</button>
+            <button type="button" role="radio" data-mode="mark" aria-checked="false">Mark on map</button>
+          </div>
 
-        <div class="row">
-          <label>Tag / ID <input id="tag" name="tag" type="text" placeholder="optional"></label>
-          <label class="narrow">Count <input id="count" name="count" type="number" min="1" step="1" value="1" inputmode="numeric" required></label>
+          <div class="loc-map-wrap">
+            <div id="loc-map"></div>
+            <div class="crosshair" aria-hidden="true"><div class="crosshair-pin"></div></div>
+            <div id="loc-overlay" class="loc-overlay" hidden>
+              <p id="loc-overlay-text"></p>
+              <div class="loc-overlay-actions">
+                <button type="button" id="gps-retry" class="secondary" hidden>Try again</button>
+                <button type="button" id="gps-to-mark" class="secondary">Mark on map instead</button>
+              </div>
+            </div>
+          </div>
+
+          <p id="loc-status" class="loc-status"></p>
         </div>
 
-        <label>Notes
-          <textarea id="notes" name="notes" rows="3" placeholder="Behaviour, habitat, weather…"></textarea>
-        </label>
+        <div class="card fields">
+          <label class="field">
+            <span class="field-label">Species</span>
+            <select id="species" name="species"></select>
+          </label>
+          <label id="species-other-wrap" class="field" hidden>
+            <span class="field-label">Species name</span>
+            <input id="species-other" name="speciesOther" type="text" autocapitalize="sentences">
+          </label>
 
-        <button type="submit" class="primary">Save sighting</button>
-        <p id="save-msg" class="msg" role="status"></p>
+          <div class="field">
+            <span class="field-label" id="count-label">Number seen</span>
+            <div class="stepper" role="group" aria-labelledby="count-label">
+              <button type="button" id="count-minus" aria-label="One fewer">−</button>
+              <input id="count" name="count" type="number" min="1" step="1" value="1" inputmode="numeric" aria-labelledby="count-label">
+              <button type="button" id="count-plus" aria-label="One more">+</button>
+            </div>
+          </div>
+
+          <label class="field">
+            <span class="field-label">Notes <span class="optional">optional</span></span>
+            <textarea id="notes" name="notes" rows="2" placeholder="e.g. young present, behaviour, on a kill"></textarea>
+          </label>
+        </div>
+
+        <p id="form-error" class="form-error" role="alert"></p>
+        <button type="submit" class="primary big">Save sighting</button>
       </form>
     </section>
 
     <!-- Map -->
     <section id="view-map" class="view">
       <div id="map"></div>
-      <div class="offline-bar">
-        <button type="button" id="save-area-btn" class="secondary">Save this area for offline</button>
-        <button type="button" id="clear-areas-btn" class="link" hidden>Delete saved areas</button>
-        <span id="offline-status" class="muted small"></span>
+      <div class="map-footer">
+        <p class="hint">Tap the map to record a sighting at that point.</p>
+        <div class="offline-row">
+          <button type="button" id="save-area-btn" class="secondary small-btn">Save this area for offline use</button>
+          <button type="button" id="clear-areas-btn" class="link" hidden>Remove offline maps</button>
+        </div>
+        <p id="offline-status" class="muted small"></p>
       </div>
-      <p class="muted small">Tap the map to record a sighting at that spot. Areas you've viewed are also cached for offline use.</p>
     </section>
 
-    <!-- List -->
+    <!-- Sightings -->
     <section id="view-list" class="view">
-      <div class="list-actions">
-        <button id="export-btn" class="primary">Export CSV</button>
+      <div id="sighting-list"></div>
+      <div id="empty-msg" class="empty">
+        <p class="empty-title">No sightings yet</p>
+        <p class="muted">Sightings you record will appear here.</p>
       </div>
-      <ul id="sighting-list"></ul>
-      <p id="empty-msg" class="muted">No sightings yet.</p>
     </section>
 
-    <!-- Sync -->
+    <!-- Account -->
     <section id="view-sync" class="view">
-      <p class="muted">Sightings are always saved on this phone first, then uploaded whenever the app is open and online.</p>
+      <p class="muted intro">Sightings are saved on this phone first, then sent to the project automatically whenever there's signal.</p>
 
       <div id="sync-unconfigured" class="card" hidden>
-        <p>Sync isn't set up yet. Add your Supabase project URL and key to <code>config.js</code>.</p>
+        <p>Sending isn't set up yet. Sightings are saved on this phone only.</p>
       </div>
 
-      <form id="signin-form" class="card" hidden>
-        <label>Email <input id="signin-email" type="email" autocomplete="username" required></label>
-        <label>Password <input id="signin-password" type="password" autocomplete="current-password" required></label>
-        <button type="submit" class="primary">Sign in</button>
-        <p id="signin-msg" class="msg error" role="status"></p>
+      <form id="signin-form" class="card stack" hidden>
+        <label class="field"><span class="field-label">Email</span>
+          <input id="signin-email" type="email" autocomplete="username" required></label>
+        <label class="field"><span class="field-label">Password</span>
+          <input id="signin-password" type="password" autocomplete="current-password" required></label>
+        <button type="submit" class="primary">Log in</button>
+        <p id="signin-msg" class="form-error" role="status"></p>
       </form>
 
-      <div id="signed-in" class="card" hidden>
-        <p>Signed in as <strong id="user-email"></strong></p>
+      <div id="signed-in" class="card stack" hidden>
+        <p>Logged in as <strong id="user-email"></strong></p>
         <p id="sync-detail"></p>
-        <p id="sync-error" class="msg error" role="status"></p>
+        <p id="sync-error" class="form-error" role="status"></p>
         <div class="row">
-          <button id="sync-now" class="primary" type="button">Sync now</button>
-          <button id="signout-btn" class="secondary" type="button">Sign out</button>
+          <button id="sync-now" class="primary" type="button">Send now</button>
+          <button id="signout-btn" class="secondary" type="button">Log out</button>
         </div>
       </div>
     </section>
   </main>
+
+  <nav class="bottom-nav" role="tablist">
+    <button role="tab" data-view="record" aria-selected="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+      <span>Record</span>
+    </button>
+    <button role="tab" data-view="map" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/></svg>
+      <span>Map</span>
+    </button>
+    <button role="tab" data-view="list" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+      <span>Sightings</span><span id="count-badge" class="badge"></span>
+    </button>
+    <button role="tab" data-view="sync" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>
+      <span>Account</span>
+    </button>
+  </nav>
 
   <script src="vendor/leaflet/leaflet.js"></script>
   <script src="config.js"></script>

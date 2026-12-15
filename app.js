@@ -1,46 +1,62 @@
 // ---- Config -------------------------------------------------------------
-// Edit this list to suit your survey. "Other" lets you type a species name.
-const SPECIES = [
-  'African elephant',
-  'Black rhino',
-  'White rhino',
-  'Lion',
-  'Leopard',
-  'Giraffe',
-  'Zebra',
-  'Buffalo',
-  'Other',
-];
+// Animals of Mana Pools / the Zambezi Valley, grouped as they appear in the
+// species picker. Edit freely. "Other" lets you type any species name.
+const SPECIES = {
+  'Large mammals': [
+    'Elephant', 'Buffalo', 'Hippo', 'Zebra', 'Eland', 'Greater kudu', 'Waterbuck',
+    'Nyala', 'Impala', 'Bushbuck', 'Common duiker', "Sharpe's grysbok",
+    'Klipspringer', 'Sable antelope', 'Warthog', 'Bushpig',
+  ],
+  'Predators': [
+    'Lion', 'Leopard', 'Cheetah', 'Painted dog (wild dog)', 'Spotted hyena',
+    'Side-striped jackal', 'Serval', 'African wildcat', 'Caracal', 'Honey badger',
+    'African civet', 'Large-spotted genet', 'Banded mongoose', 'Slender mongoose',
+    'White-tailed mongoose', 'African clawless otter',
+  ],
+  'Primates': ['Chacma baboon', 'Vervet monkey', 'Lesser bushbaby', 'Thick-tailed bushbaby'],
+  'Other mammals': ['Ground pangolin', 'Aardvark', 'Porcupine', 'Scrub hare', 'Bat (any)'],
+  'Reptiles': ['Nile crocodile', 'Water monitor', 'African rock python', 'Black mamba', 'Tortoise / terrapin (any)'],
+  'Birds of conservation interest': [
+    'Southern ground hornbill', 'White-backed vulture', 'Lappet-faced vulture',
+    'Hooded vulture', 'White-headed vulture', 'Martial eagle', 'Bateleur',
+    'African fish eagle', "Pel's fishing owl", 'Saddle-billed stork',
+    'Wattled crane', 'African skimmer', 'Carmine bee-eater (colony)',
+  ],
+};
 
-const DEFAULT_CENTER = [54.5, -2.5]; // used until a GPS fix or a sighting exists
-const DEFAULT_ZOOM = 5;
+// Mana Pools, Zimbabwe — used until there's a GPS fix or a sighting.
+const DEFAULT_CENTER = [-15.75, 29.35];
+const DEFAULT_ZOOM = 11;
 
 // ---- Elements -----------------------------------------------------------
 const $ = (id) => document.getElementById(id);
 const form = $('sighting-form');
-const latEl = $('lat');
-const lonEl = $('lon');
-const gpsBtn = $('gps-btn');
-const gpsStatus = $('gps-status');
 const speciesEl = $('species');
 const speciesOtherWrap = $('species-other-wrap');
 const speciesOtherEl = $('species-other');
-const saveMsg = $('save-msg');
+const countEl = $('count');
+const notesEl = $('notes');
+const formError = $('form-error');
+const locCard = document.querySelector('.loc-card');
+const locStatus = $('loc-status');
+const locOverlay = $('loc-overlay');
+const locOverlayText = $('loc-overlay-text');
+const gpsRetryBtn = $('gps-retry');
 const listEl = $('sighting-list');
 const emptyMsg = $('empty-msg');
 const countBadge = $('count-badge');
 
-let lastAccuracy = null;
 let sightings = [];
-let map, markerLayer;
+let map, markerLayer;   // the big map on the Map tab
+let locMap;             // the small map on the Record screen
 
-// ---- Tabs ---------------------------------------------------------------
-document.querySelectorAll('.tabs button').forEach((btn) => {
+// ---- Navigation ---------------------------------------------------------
+document.querySelectorAll('.bottom-nav button').forEach((btn) => {
   btn.addEventListener('click', () => showView(btn.dataset.view));
 });
 
 function showView(name) {
-  document.querySelectorAll('.tabs button').forEach((b) =>
+  document.querySelectorAll('.bottom-nav button').forEach((b) =>
     b.setAttribute('aria-selected', String(b.dataset.view === name)));
   document.querySelectorAll('.view').forEach((v) =>
     v.classList.toggle('active', v.id === `view-${name}`));
@@ -49,44 +65,106 @@ function showView(name) {
     map.invalidateSize();
     fitToSightings();
   }
+  if (name === 'record' && locMap) {
+    locMap.invalidateSize();
+    if (locMode === 'here') centreLocMapOnMe();
+  }
 }
 
 // ---- Online/offline indicator ------------------------------------------
-function updateNetStatus() {
-  const el = $('net-status');
-  el.textContent = navigator.onLine ? 'Online' : 'Offline';
-  el.classList.toggle('offline', !navigator.onLine);
-}
+function updateNetStatus() { $('net-status').hidden = navigator.onLine; }
 window.addEventListener('online', updateNetStatus);
 window.addEventListener('offline', updateNetStatus);
 updateNetStatus();
 
-// ---- Species dropdown ---------------------------------------------------
-speciesEl.innerHTML = '<option value="">Select species…</option>' +
-  SPECIES.map((s) => `<option>${escapeHtml(s)}</option>`).join('');
+// ---- Toast --------------------------------------------------------------
+let toastTimer;
+function toast(text) {
+  const el = $('toast');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), 3000);
+}
+
+// ---- Species & count ----------------------------------------------------
+speciesEl.innerHTML = '<option value="">Choose species…</option>' +
+  Object.entries(SPECIES).map(([group, names]) =>
+    `<optgroup label="${escapeHtml(group)}">` +
+    names.map((s) => `<option>${escapeHtml(s)}</option>`).join('') + '</optgroup>').join('') +
+  '<option value="Other">Other (type it in)</option>';
 speciesEl.addEventListener('change', () => {
-  const other = speciesEl.value === 'Other';
-  speciesOtherWrap.hidden = !other;
-  speciesOtherEl.required = other;
+  speciesOtherWrap.hidden = speciesEl.value !== 'Other';
+  if (!speciesOtherWrap.hidden) speciesOtherEl.focus();
+  formError.textContent = '';
 });
 
-// ---- GPS ----------------------------------------------------------------
-// The location is tracked continuously and fills the (read-only) lat/lon,
-// unless a point has been picked on the map. The retry button only appears
-// when GPS has failed.
-let myPos = null;        // latest fix: { lat, lon, accuracy }
-let pickedPos = null;    // point tapped on the map: { lat, lon }
+function setCount(n) { countEl.value = Math.max(1, Math.min(9999, n || 1)); }
+$('count-minus').addEventListener('click', () => setCount((parseInt(countEl.value, 10) || 1) - 1));
+$('count-plus').addEventListener('click', () => setCount((parseInt(countEl.value, 10) || 0) + 1));
+countEl.addEventListener('blur', () => setCount(parseInt(countEl.value, 10)));
+
+// ---- Base maps ----------------------------------------------------------
+// Tiles you look at are cached automatically (see sw.js). "Save this area"
+// also downloads every tile in the current view, down to close-up detail,
+// into a separate cache that is never trimmed — for working with no signal.
+const BASEMAPS = {
+  Satellite: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics',
+    maxNativeZoom: 18,
+    downloadable: true,
+  },
+  Street: {
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors',
+    maxNativeZoom: 19,
+    downloadable: false, // OpenStreetMap's tile policy forbids bulk downloading
+  },
+};
+let currentBasemap = BASEMAPS[localStorage.getItem('basemap')] ? localStorage.getItem('basemap') : 'Satellite';
+
+function baseLayer(name) {
+  const b = BASEMAPS[name];
+  return L.tileLayer(b.url, { maxZoom: 19, maxNativeZoom: b.maxNativeZoom, attribution: b.attribution, crossOrigin: true });
+}
+
+// "You are here": a blue dot with a faint accuracy circle, one per map.
+function meMarker(targetMap) {
+  const circle = L.circle([0, 0], {
+    radius: 1, color: '#1a73e8', weight: 1, fillOpacity: 0.12, interactive: false,
+  });
+  const dot = L.circleMarker([0, 0], {
+    radius: 8, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1,
+    bubblingMouseEvents: false, interactive: targetMap === map,
+  });
+  let shown = false;
+  return {
+    update() {
+      if (!myPos) return;
+      const ll = [myPos.lat, myPos.lon];
+      circle.setLatLng(ll).setRadius(myPos.accuracy);
+      dot.setLatLng(ll);
+      if (!shown) { circle.addTo(targetMap); dot.addTo(targetMap); shown = true; }
+    },
+  };
+}
+
+// ---- Location: "Where I am" or "Mark on map" ----------------------------
+// GPS is tracked continuously. On the Record screen a small map shows either
+// your position, or a fixed pin you drag the map under to mark where the
+// animal is (e.g. across the river).
+let myPos = null;        // latest GPS fix: { lat, lon, accuracy }
+let gpsState = 'waiting'; // waiting | ok | denied | failed | unsupported
 let watchId = null;
-const useGpsBtn = $('use-gps-btn');
+let locMode = 'here';    // here | mark
+let locMe;
 
 function startGps() {
-  if (!('geolocation' in navigator)) {
-    gpsStatus.textContent = 'GPS not available on this device.';
-    return;
-  }
+  if (!('geolocation' in navigator)) { gpsState = 'unsupported'; renderLoc(); return; }
   if (watchId !== null) return;
-  gpsBtn.hidden = true;
-  if (!myPos) gpsStatus.textContent = 'Getting location…';
+  if (!myPos) gpsState = 'waiting';
+  renderLoc();
   watchId = navigator.geolocation.watchPosition(onFix, onGpsError,
     { enableHighAccuracy: true, timeout: 30000, maximumAge: 0 });
 }
@@ -98,60 +176,31 @@ function stopGps() {
 }
 
 function onFix(pos) {
+  const first = !myPos;
   myPos = {
     lat: pos.coords.latitude,
     lon: pos.coords.longitude,
     accuracy: Math.round(pos.coords.accuracy),
   };
-  gpsBtn.hidden = true;
-  if (!pickedPos) fillFormFromGps();
+  gpsState = 'ok';
+  locMe.update();
+  if (locMode === 'here') centreLocMapOnMe();
+  else if (first) renderLoc();
+  renderLoc();
   renderMyLocation();
 }
 
 function onGpsError(err) {
   if (err.code === err.TIMEOUT && myPos) return; // keep the last fix, keep watching
-  gpsBtn.hidden = false;
   stopGps();
-  if (pickedPos) return; // the picked point is in use; don't overwrite its status
-  gpsStatus.textContent = err.code === err.PERMISSION_DENIED
-    ? 'Location permission denied — allow it in your browser settings, then retry.'
-    : `Location failed: ${err.message}`;
+  gpsState = err.code === err.PERMISSION_DENIED ? 'denied' : 'failed';
+  renderLoc();
 }
 
-function fillFormFromGps() {
-  if (!myPos) {
-    latEl.value = lonEl.value = '';
-    lastAccuracy = null;
-    gpsStatus.textContent = 'Getting location…';
-    return;
-  }
-  latEl.value = myPos.lat.toFixed(6);
-  lonEl.value = myPos.lon.toFixed(6);
-  lastAccuracy = myPos.accuracy;
-  gpsStatus.textContent = `Live GPS · ±${lastAccuracy} m`;
-}
-
-gpsBtn.addEventListener('click', () => {
-  stopGps();
-  startGps();
-});
-
-function usePickedPoint(lat, lon) {
-  pickedPos = { lat, lon };
-  latEl.value = lat.toFixed(6);
-  lonEl.value = lon.toFixed(6);
-  lastAccuracy = null;
-  gpsStatus.textContent = 'Picked on map';
-  useGpsBtn.hidden = false;
-}
-
-function useGps() {
-  pickedPos = null;
-  useGpsBtn.hidden = true;
-  clearPickMarker();
-  fillFormFromGps();
-}
-useGpsBtn.addEventListener('click', useGps);
+gpsRetryBtn.addEventListener('click', () => { stopGps(); gpsState = 'waiting'; startGps(); });
+$('gps-to-mark').addEventListener('click', () => setLocMode('mark'));
+document.querySelectorAll('.segmented button').forEach((b) =>
+  b.addEventListener('click', () => setLocMode(b.dataset.mode)));
 
 // Save battery: stop GPS while the app is in the background, resume on return.
 document.addEventListener('visibilitychange', () => {
@@ -159,14 +208,100 @@ document.addEventListener('visibilitychange', () => {
   else stopGps();
 });
 
+function initLocMap() {
+  locMap = L.map('loc-map', {
+    zoomControl: false, attributionControl: true, maxZoom: 19,
+  }).setView(DEFAULT_CENTER, DEFAULT_ZOOM);
+  locMap.attributionControl.setPrefix(false);
+  locMap._base = baseLayer(currentBasemap).addTo(locMap);
+  locMe = meMarker(locMap);
+  locMap.on('move', () => { if (locMode === 'mark') renderLoc(); });
+  setInteractive(false);
+}
+
+function setInteractive(on) {
+  ['dragging', 'touchZoom', 'doubleClickZoom', 'scrollWheelZoom', 'boxZoom', 'keyboard']
+    .forEach((h) => locMap[h] && (on ? locMap[h].enable() : locMap[h].disable()));
+}
+
+function centreLocMapOnMe() {
+  if (myPos) locMap.setView([myPos.lat, myPos.lon], Math.max(locMap.getZoom(), 16), { animate: false });
+}
+
+// mode: 'here' or 'mark'. `at` (optional) is where to start the pin.
+function setLocMode(mode, at) {
+  locMode = mode;
+  document.querySelectorAll('.segmented button').forEach((b) =>
+    b.setAttribute('aria-checked', String(b.dataset.mode === mode)));
+  locCard.classList.toggle('mark', mode === 'mark');
+  setInteractive(mode === 'mark');
+  if (mode === 'mark') {
+    if (at) locMap.setView(at, Math.max(locMap.getZoom(), 16), { animate: false });
+    else if (myPos) locMap.setView([myPos.lat, myPos.lon], Math.max(locMap.getZoom(), 17), { animate: false });
+  } else {
+    centreLocMapOnMe();
+  }
+  formError.textContent = '';
+  renderLoc();
+  // The map box changes height; let Leaflet re-measure once the transition ends.
+  setTimeout(() => {
+    const c = locMap.getCenter();
+    locMap.invalidateSize();
+    if (locMode === 'mark') locMap.setView(c, locMap.getZoom(), { animate: false });
+    else centreLocMapOnMe();
+  }, 230);
+}
+
+function renderLoc() {
+  if (locMode === 'mark') {
+    locOverlay.hidden = true;
+    const d = myPos ? L.latLng(myPos.lat, myPos.lon).distanceTo(locMap.getCenter()) : null;
+    locStatus.innerHTML = '<strong>Drag the map</strong> to put the pin where the animal is' +
+      (d != null ? ` · ${formatDistance(d)} from you` : '');
+    return;
+  }
+  // "Where I am"
+  const overlay = {
+    waiting: 'Finding your location…',
+    denied: 'Location access is blocked. Allow location for this app in your phone settings, then try again.',
+    failed: "Can't get a GPS fix. Check location is turned on.",
+    unsupported: "This device can't provide a GPS location.",
+  }[gpsState];
+  locOverlay.hidden = !overlay;
+  if (overlay) {
+    locOverlayText.textContent = overlay;
+    gpsRetryBtn.hidden = !(gpsState === 'denied' || gpsState === 'failed');
+    locStatus.textContent = '';
+    return;
+  }
+  locStatus.innerHTML = myPos.accuracy <= 50
+    ? `<strong>At your location</strong> · GPS accurate to ${myPos.accuracy} m`
+    : `<strong>At your location</strong> · <span class="warn">GPS is weak (±${myPos.accuracy} m).</span> Use Mark on map if you know the spot.`;
+}
+
+function formatDistance(m) {
+  return m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`;
+}
+
 // ---- Save ---------------------------------------------------------------
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const pos = pickedPos || myPos;
-  if (!pos) return flash('No GPS location yet — wait for a fix, or pick a point on the map.', true);
-  const { lat, lon } = pos;
+  formError.textContent = '';
   const species = speciesEl.value === 'Other' ? speciesOtherEl.value.trim() : speciesEl.value;
-  if (!species) return flash('Choose a species.', true);
+  if (!species) {
+    formError.textContent = speciesEl.value === 'Other' ? 'Type the species name.' : 'Choose a species.';
+    (speciesEl.value === 'Other' ? speciesOtherEl : speciesEl).focus();
+    return;
+  }
+  let lat, lon, accuracy = null;
+  if (locMode === 'mark') {
+    ({ lat, lng: lon } = locMap.getCenter());
+  } else if (myPos) {
+    ({ lat, lon, accuracy } = myPos);
+  } else {
+    formError.textContent = 'No GPS location yet. Wait a moment, or use Mark on map.';
+    return;
+  }
 
   const now = new Date().toISOString();
   const sighting = {
@@ -177,39 +312,33 @@ form.addEventListener('submit', async (e) => {
     timestamp: now,
     lat,
     lon,
-    accuracy: lastAccuracy,
+    accuracy,
     species,
-    tag: $('tag').value.trim(),
-    count: Math.max(1, parseInt($('count').value, 10) || 1),
-    notes: $('notes').value.trim(),
+    tag: '',
+    count: Math.max(1, parseInt(countEl.value, 10) || 1),
+    notes: notesEl.value.trim(),
   };
 
   try {
     await DB.add(sighting);
-    flash(`Saved: ${sighting.count} × ${species}`);
-    // Keep location (likely recording more at the same spot); clear the rest.
-    $('tag').value = '';
-    $('count').value = 1;
-    $('notes').value = '';
+    toast(`Saved: ${sighting.count} × ${species}`);
     speciesEl.value = '';
     speciesOtherEl.value = '';
-    speciesEl.dispatchEvent(new Event('change'));
+    speciesOtherWrap.hidden = true;
+    setCount(1);
+    notesEl.value = '';
+    clearPickMarker();
+    if (locMode === 'mark') setLocMode('here');
+    document.querySelector('main').scrollTo({ top: 0, behavior: 'smooth' });
     await refresh();
     Sync.run();
   } catch (err) {
-    flash(`Could not save: ${err.message}`, true);
+    formError.textContent = "Sorry, that didn't save. Please try again.";
+    console.error(err);
   }
 });
 
-let flashTimer;
-function flash(text, isError = false) {
-  saveMsg.textContent = text;
-  saveMsg.classList.toggle('error', isError);
-  clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => (saveMsg.textContent = ''), 4000);
-}
-
-// ---- List ---------------------------------------------------------------
+// ---- Sightings list -----------------------------------------------------
 let pendingCount = 0;
 
 async function refresh() {
@@ -221,30 +350,42 @@ async function refresh() {
   renderSync();
 }
 
+function dayLabel(iso) {
+  const d = new Date(iso), today = new Date();
+  const yesterday = new Date(); yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 function renderList() {
   countBadge.textContent = sightings.length || '';
   emptyMsg.hidden = sightings.length > 0;
-  listEl.innerHTML = sightings.map((s) => `
-    <li data-id="${s.id}">
-      <div class="item-head">
-        <strong>${escapeHtml(s.species)} × ${s.count}</strong>
-        <span class="muted small">${formatDate(s.timestamp)}</span>
-      </div>
-      <div class="item-meta">
-        ${s.tag ? `Tag: ${escapeHtml(s.tag)} · ` : ''}${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}${s.accuracy != null ? ` (±${s.accuracy} m)` : ''}${s.synced ? '' : ' · <span class="unsynced">Not synced</span>'}
-      </div>
-      ${s.notes ? `<p class="item-notes">${escapeHtml(s.notes)}</p>` : ''}
-      <div class="item-actions">
-        <button class="link" data-action="show">Show on map</button>
-        <button class="danger" data-action="delete">Delete</button>
-      </div>
-    </li>`).join('');
+  let html = '', lastDay = '';
+  for (const s of sightings) {
+    const day = dayLabel(s.timestamp);
+    if (day !== lastDay) { html += `<h3 class="day-head">${day}</h3>`; lastDay = day; }
+    html += `
+      <div class="sighting" data-id="${s.id}">
+        <div class="sighting-count">${s.count}</div>
+        <div class="sighting-body">
+          <div class="sighting-title">${escapeHtml(s.species)}</div>
+          <div class="sighting-meta">${formatTime(s.timestamp)}${s.synced ? '' : '<span class="chip-unsent">Not sent yet</span>'}</div>
+          ${s.notes ? `<p class="sighting-notes">${escapeHtml(s.notes)}</p>` : ''}
+          <div class="sighting-actions">
+            <button type="button" class="show" data-action="show">Show on map</button>
+            <button type="button" class="delete" data-action="delete">Delete</button>
+          </div>
+        </div>
+      </div>`;
+  }
+  listEl.innerHTML = html;
 }
 
 listEl.addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-action]');
   if (!btn) return;
-  const id = Number(btn.closest('li').dataset.id);
+  const id = Number(btn.closest('.sighting').dataset.id);
   const s = sightings.find((x) => x.id === id);
   if (btn.dataset.action === 'delete') {
     if (confirm(`Delete this sighting of ${s.species}?`)) {
@@ -267,26 +408,36 @@ listEl.addEventListener('click', async (e) => {
   }
 });
 
-// ---- Map ----------------------------------------------------------------
+// ---- Big map ------------------------------------------------------------
+let bigMe;
+
 function initMap() {
   if (map) return;
   map = L.map('map', { maxZoom: 19 }).setView(DEFAULT_CENTER, DEFAULT_ZOOM);
-  const layers = {};
-  for (const [name, b] of Object.entries(BASEMAPS)) {
-    layers[name] = L.tileLayer(b.url, {
-      maxZoom: 19, maxNativeZoom: b.maxNativeZoom, attribution: b.attribution, crossOrigin: true,
+  map._base = baseLayer(currentBasemap).addTo(map);
+  // One plain button that flips between satellite and street map.
+  const toggle = L.control({ position: 'topright' });
+  toggle.onAdd = () => {
+    const btn = L.DomUtil.create('button', 'basemap-btn leaflet-bar');
+    btn.type = 'button';
+    const label = () => { btn.textContent = currentBasemap === 'Satellite' ? 'Street map' : 'Satellite'; };
+    label();
+    L.DomEvent.disableClickPropagation(btn);
+    L.DomEvent.on(btn, 'click', () => {
+      currentBasemap = currentBasemap === 'Satellite' ? 'Street' : 'Satellite';
+      localStorage.setItem('basemap', currentBasemap);
+      for (const m of [map, locMap]) {
+        m.removeLayer(m._base);
+        m._base = baseLayer(currentBasemap).addTo(m);
+      }
+      label();
+      updateOfflineUi();
     });
-  }
-  const saved = localStorage.getItem('basemap');
-  currentBasemap = BASEMAPS[saved] ? saved : 'Satellite';
-  layers[currentBasemap].addTo(map);
-  L.control.layers(layers, null, { position: 'topright' }).addTo(map);
-  map.on('baselayerchange', (e) => {
-    currentBasemap = e.name;
-    localStorage.setItem('basemap', e.name);
-    updateOfflineUi();
-  });
+    return btn;
+  };
+  toggle.addTo(map);
   markerLayer = L.layerGroup().addTo(map);
+  bigMe = meMarker(map);
   // Dragging the map stops it following you; the locate button turns it back on.
   map.on('dragstart', () => setFollow(false));
   // Tapping the map drops a pin you can record a sighting at. A tap that just
@@ -302,28 +453,10 @@ function initMap() {
   updateOfflineUi();
 }
 
-// ---- Base maps & offline areas ------------------------------------------
-// Tiles you look at are cached automatically (see sw.js). "Save this area"
-// also downloads every tile in the current view, down to street level, into
-// a separate cache that is never trimmed — for working with no signal.
-const BASEMAPS = {
-  Satellite: {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics',
-    maxNativeZoom: 18,
-    downloadable: true,
-  },
-  Street: {
-    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '&copy; OpenStreetMap contributors',
-    maxNativeZoom: 19,
-    downloadable: false, // OpenStreetMap's tile policy forbids bulk downloading
-  },
-};
+// ---- Offline map areas --------------------------------------------------
 const OFFLINE_CACHE = 'fieldtrack-offline-tiles';
 const OFFLINE_MAX_ZOOM = 18;
 const OFFLINE_MAX_TILES = 8000;
-let currentBasemap = 'Satellite';
 let downloading = false;
 
 const saveAreaBtn = $('save-area-btn');
@@ -356,14 +489,14 @@ saveAreaBtn.addEventListener('click', async () => {
   if (downloading) { downloading = false; return; } // second press cancels
   const urls = tilesForView();
   if (urls.length > OFFLINE_MAX_TILES) {
-    offlineStatus.textContent = 'That area is too big to save in one go — zoom in a bit and try again.';
+    offlineStatus.textContent = 'That area is too big. Zoom in closer, then try again.';
     return;
   }
-  const estMb = Math.round(urls.length * 0.025);
-  if (!confirm(`Download ${urls.length} satellite tiles (about ${estMb} MB) for this area?`)) return;
+  const estMb = Math.max(1, Math.round(urls.length * 0.025));
+  if (!confirm(`Save the area you can see for offline use?\n\nThis uses about ${estMb} MB. Best done on Wi-Fi.`)) return;
 
   downloading = true;
-  saveAreaBtn.textContent = 'Cancel download';
+  saveAreaBtn.textContent = 'Stop download';
   const cache = await caches.open(OFFLINE_CACHE);
   let done = 0, failed = 0, next = 0;
   async function worker() {
@@ -376,23 +509,24 @@ saveAreaBtn.addEventListener('click', async () => {
         }
       } catch { failed++; }
       done++;
-      offlineStatus.textContent = `Downloading… ${done} / ${urls.length}`;
+      offlineStatus.textContent = `Downloading… ${Math.floor(done / urls.length * 100)}%`;
     }
   }
   await Promise.all(Array.from({ length: 6 }, worker));
   const cancelled = !downloading;
   downloading = false;
-  saveAreaBtn.textContent = 'Save this area for offline';
+  saveAreaBtn.textContent = 'Save this area for offline use';
   offlineStatus.textContent = cancelled
-    ? `Stopped. ${done - failed} tiles saved.`
-    : `Saved ${done - failed} tiles` + (failed ? ` (${failed} failed — try again with signal)` : '') + '.';
+    ? 'Stopped. Part of the area was saved.'
+    : failed ? "Part of the map didn't download. Try again with a better connection."
+             : 'Done. This area of the map now works offline.';
   updateOfflineUi(false);
 });
 
 clearAreasBtn.addEventListener('click', async () => {
-  if (!confirm('Delete all saved offline map areas?')) return;
+  if (!confirm('Remove all offline maps from this device? You can save them again later.')) return;
   await caches.delete(OFFLINE_CACHE);
-  offlineStatus.textContent = 'Offline areas deleted.';
+  offlineStatus.textContent = 'Offline maps removed.';
   updateOfflineUi(false);
 });
 
@@ -405,10 +539,10 @@ async function updateOfflineUi(setStatus = true) {
   if (!setStatus || downloading) return;
   offlineStatus.textContent = !ok
     ? 'Switch to Satellite to save an area for offline use.'
-    : count ? `${count} tiles saved for offline use.` : 'Nothing saved for offline use yet.';
+    : count ? 'Offline maps are saved on this device.' : '';
 }
 
-// ---- Picking a point on the map -----------------------------------------
+// ---- Tapping the big map to record there --------------------------------
 let pickMarker = null;
 let popupClosedAt = 0;
 const pickIcon = L.divIcon({ className: 'pick-pin', iconSize: [22, 22], iconAnchor: [11, 11], popupAnchor: [0, -12] });
@@ -416,18 +550,15 @@ const pickIcon = L.divIcon({ className: 'pick-pin', iconSize: [22, 22], iconAnch
 function showPickMarker(latlng) {
   clearPickMarker();
   const box = document.createElement('div');
-  box.innerHTML = `<strong>${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}</strong><br>` +
-    '<button type="button" class="pick-record">Record sighting here</button> ' +
-    '<button type="button" class="link pick-cancel">Cancel</button>';
+  box.className = 'pick-popup';
+  box.innerHTML = '<button type="button" class="primary pick-record">Record sighting here</button>' +
+    '<button type="button" class="secondary pick-cancel">Cancel</button>';
   box.querySelector('.pick-record').addEventListener('click', () => {
-    usePickedPoint(latlng.lat, latlng.lng);
     map.closePopup();
     showView('record');
-    speciesEl.focus();
+    setLocMode('mark', latlng);
   });
-  box.querySelector('.pick-cancel').addEventListener('click', () => {
-    if (pickedPos) useGps(); else clearPickMarker();
-  });
+  box.querySelector('.pick-cancel').addEventListener('click', clearPickMarker);
   pickMarker = L.marker(latlng, { icon: pickIcon }).bindPopup(box).addTo(map);
   pickMarker.openPopup();
 }
@@ -436,9 +567,8 @@ function clearPickMarker() {
   if (pickMarker) { pickMarker.remove(); pickMarker = null; }
 }
 
-// ---- "You are here" on the map ------------------------------------------
+// ---- Following your position on the big map -----------------------------
 let mapFollows = true;
-let myDot, myAccuracyCircle;
 
 const locateControl = L.control({ position: 'topleft' });
 locateControl.onAdd = () => {
@@ -452,7 +582,7 @@ locateControl.onAdd = () => {
   L.DomEvent.on(btn, 'click', () => {
     setFollow(true);
     if (myPos) map.setView([myPos.lat, myPos.lon], Math.max(map.getZoom(), 16));
-    else { gpsStatus.textContent = 'Getting location…'; startGps(); }
+    else startGps();
   });
   return btn;
 };
@@ -465,26 +595,14 @@ function setFollow(on) {
 
 function renderMyLocation() {
   if (!map || !myPos) return;
-  const ll = [myPos.lat, myPos.lon];
-  if (!myDot) {
-    myAccuracyCircle = L.circle(ll, {
-      radius: myPos.accuracy, color: '#1a73e8', weight: 1, fillOpacity: 0.12, interactive: false,
-    }).addTo(map);
-    myDot = L.circleMarker(ll, {
-      radius: 8, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1,
-      bubblingMouseEvents: false,
-    }).bindPopup('You are here').addTo(map);
-  } else {
-    myDot.setLatLng(ll);
-    myAccuracyCircle.setLatLng(ll).setRadius(myPos.accuracy);
-  }
+  bigMe.update();
   if (mapFollows && isMapVisible()) {
-    map.setView(ll, Math.max(map.getZoom(), 15), { animate: true });
+    map.setView([myPos.lat, myPos.lon], Math.max(map.getZoom(), 15), { animate: true });
   }
 }
 
 function isMapVisible() {
-  return document.getElementById('view-map').classList.contains('active');
+  return $('view-map').classList.contains('active');
 }
 
 function renderMarkers() {
@@ -493,8 +611,7 @@ function renderMarkers() {
   sightings.forEach((s) => {
     L.marker([s.lat, s.lon], { sightingId: s.id })
       .bindPopup(`<strong>${escapeHtml(s.species)} × ${s.count}</strong><br>` +
-        `${formatDate(s.timestamp)}` +
-        (s.tag ? `<br>Tag: ${escapeHtml(s.tag)}` : '') +
+        `${dayLabel(s.timestamp)}, ${formatTime(s.timestamp)}` +
         (s.notes ? `<br>${escapeHtml(s.notes)}` : ''))
       .addTo(markerLayer);
   });
@@ -505,37 +622,9 @@ function fitToSightings() {
     map.setView([myPos.lat, myPos.lon], Math.max(map.getZoom(), 15));
     return;
   }
-  if (!sightings.length) {
-    const lat = parseFloat(latEl.value), lon = parseFloat(lonEl.value);
-    if (!isNaN(lat) && !isNaN(lon)) map.setView([lat, lon], 14);
-    return;
-  }
+  if (!sightings.length) return;
   const bounds = L.latLngBounds(sightings.map((s) => [s.lat, s.lon]));
   map.fitBounds(bounds, { padding: [30, 30], maxZoom: 15 });
-}
-
-// ---- CSV export ---------------------------------------------------------
-$('export-btn').addEventListener('click', () => {
-  if (!sightings.length) return alert('No sightings to export.');
-  const cols = ['id', 'timestamp', 'latitude', 'longitude', 'accuracy_m', 'species', 'tag', 'count', 'notes'];
-  const rows = [...sightings].reverse().map((s) => [
-    s.uuid, s.timestamp, s.lat, s.lon, s.accuracy ?? '', s.species, s.tag, s.count, s.notes,
-  ]);
-  const csv = [cols, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
-  // BOM so Excel opens UTF-8 (accents, symbols) correctly.
-  const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `sightings-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-});
-
-function csvCell(v) {
-  const s = String(v ?? '');
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 // ---- Sync UI ------------------------------------------------------------
@@ -545,11 +634,11 @@ syncPill.addEventListener('click', () => showView('sync'));
 function renderSync() {
   // Header pill
   let text, cls = '';
-  if (!Sync.configured()) text = 'Sync off';
-  else if (!Sync.signedIn) { text = 'Not signed in'; cls = 'error'; }
-  else if (Sync.busy) text = 'Syncing…';
-  else if (pendingCount) { text = `${pendingCount} to sync`; cls = 'pending'; }
-  else text = 'All synced';
+  if (!Sync.configured()) text = 'Saved on phone';
+  else if (!Sync.signedIn) { text = 'Please log in'; cls = 'error'; }
+  else if (Sync.busy) text = 'Sending…';
+  else if (pendingCount) { text = `${pendingCount} waiting to send`; cls = 'pending'; }
+  else text = 'All sent';
   syncPill.textContent = text;
   syncPill.className = `pill ${cls}`;
 
@@ -560,8 +649,8 @@ function renderSync() {
   if (!Sync.signedIn) return;
   $('user-email').textContent = Sync.email || '';
   $('sync-detail').textContent =
-    (pendingCount ? `${pendingCount} change(s) waiting to upload. ` : 'Everything is uploaded. ') +
-    (Sync.lastSync ? `Last synced ${formatDate(new Date(Sync.lastSync).toISOString())}.` : 'Not synced yet.');
+    (pendingCount ? `${pendingCount} waiting to send — they'll go when you have signal. ` : 'Everything has been sent. ') +
+    (Sync.lastSync ? `Last sent ${formatDate(new Date(Sync.lastSync).toISOString())}.` : '');
   $('sync-error').textContent = Sync.lastError || '';
   $('sync-now').disabled = Sync.busy;
 }
@@ -572,13 +661,13 @@ Sync.onChange(() => refresh());
 $('signin-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const msg = $('signin-msg');
-  msg.textContent = 'Signing in…';
+  msg.textContent = 'Logging in…';
   try {
     await Sync.signIn($('signin-email').value.trim(), $('signin-password').value);
     $('signin-password').value = '';
     msg.textContent = '';
   } catch (err) {
-    msg.textContent = err instanceof TypeError ? "Couldn't reach the server. Are you online?" : err.message;
+    msg.textContent = err instanceof TypeError ? "Can't log in without signal. Try again when you have signal." : err.message;
   }
 });
 
@@ -586,8 +675,8 @@ $('sync-now').addEventListener('click', () => Sync.run());
 
 $('signout-btn').addEventListener('click', () => {
   const warn = pendingCount
-    ? `${pendingCount} change(s) haven't uploaded yet. They stay on this phone and will upload after you sign in again. Sign out?`
-    : 'Sign out? Your sightings stay on this phone.';
+    ? `${pendingCount} sighting(s) haven't been sent yet. They'll stay on this phone and send after you log in again. Log out?`
+    : 'Log out? Your sightings stay on this phone.';
   if (confirm(warn)) Sync.signOut();
 });
 
@@ -606,8 +695,12 @@ function escapeHtml(s) {
 function formatDate(iso) {
   return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 }
+function formatTime(iso) {
+  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
 
 // ---- Startup ------------------------------------------------------------
+initLocMap();
 refresh().then(() => Sync.run());
 startGps();
 

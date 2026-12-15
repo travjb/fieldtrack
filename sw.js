@@ -1,5 +1,5 @@
 // Bump VERSION whenever you change any app file so phones pick up the update.
-const VERSION = 'v6';
+const VERSION = 'v12';
 const APP_CACHE = `fieldtrack-app-${VERSION}`;
 const TILE_CACHE = 'fieldtrack-tiles';
 const MAX_TILES = 2000;
