@@ -150,7 +150,7 @@ function meMarker(targetMap) {
   };
 }
 
-// ---- Location: "Where I am" or "Mark on map" ----------------------------
+// ---- Location: "My location" or "Mark on map" ---------------------------
 // GPS is tracked continuously. On the Record screen a small map shows either
 // your position, or a fixed pin you drag the map under to mark where the
 // animal is (e.g. across the river).
@@ -260,7 +260,7 @@ function renderLoc() {
       (d != null ? ` · ${formatDistance(d)} from you` : '');
     return;
   }
-  // "Where I am"
+  // "My location"
   const overlay = {
     waiting: 'Finding your location…',
     denied: 'Location access is blocked. Allow location for this app in your phone settings, then try again.',
@@ -370,7 +370,7 @@ function renderList() {
         <div class="sighting-count">${s.count}</div>
         <div class="sighting-body">
           <div class="sighting-title">${escapeHtml(s.species)}</div>
-          <div class="sighting-meta">${formatTime(s.timestamp)}${s.synced ? '' : '<span class="chip-unsent">Not sent yet</span>'}</div>
+          <div class="sighting-meta">${formatTime(s.timestamp)}${s.synced ? '' : '<span class="chip-unsent">Not synced</span>'}</div>
           ${s.notes ? `<p class="sighting-notes">${escapeHtml(s.notes)}</p>` : ''}
           <div class="sighting-actions">
             <button type="button" class="show" data-action="show">Show on map</button>
@@ -636,9 +636,9 @@ function renderSync() {
   let text, cls = '';
   if (!Sync.configured()) text = 'Saved on phone';
   else if (!Sync.signedIn) { text = 'Please log in'; cls = 'error'; }
-  else if (Sync.busy) text = 'Sending…';
-  else if (pendingCount) { text = `${pendingCount} waiting to send`; cls = 'pending'; }
-  else text = 'All sent';
+  else if (Sync.busy) text = 'Syncing…';
+  else if (pendingCount) { text = `${pendingCount} to sync`; cls = 'pending'; }
+  else text = 'All synced';
   syncPill.textContent = text;
   syncPill.className = `pill ${cls}`;
 
@@ -649,8 +649,8 @@ function renderSync() {
   if (!Sync.signedIn) return;
   $('user-email').textContent = Sync.email || '';
   $('sync-detail').textContent =
-    (pendingCount ? `${pendingCount} waiting to send — they'll go when you have signal. ` : 'Everything has been sent. ') +
-    (Sync.lastSync ? `Last sent ${formatDate(new Date(Sync.lastSync).toISOString())}.` : '');
+    (pendingCount ? `${pendingCount} sighting(s) waiting to sync — they'll sync when you have signal. ` : 'Everything is synced. ') +
+    (Sync.lastSync ? `Last synced ${formatDate(new Date(Sync.lastSync).toISOString())}.` : '');
   $('sync-error').textContent = Sync.lastError || '';
   $('sync-now').disabled = Sync.busy;
 }
@@ -675,7 +675,7 @@ $('sync-now').addEventListener('click', () => Sync.run());
 
 $('signout-btn').addEventListener('click', () => {
   const warn = pendingCount
-    ? `${pendingCount} sighting(s) haven't been sent yet. They'll stay on this phone and send after you log in again. Log out?`
+    ? `${pendingCount} sighting(s) haven't synced yet. They'll stay on this phone and sync after you log in again. Log out?`
     : 'Log out? Your sightings stay on this phone.';
   if (confirm(warn)) Sync.signOut();
 });

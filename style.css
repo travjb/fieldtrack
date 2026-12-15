@@ -38,7 +38,6 @@ body { display: flex; flex-direction: column; }
 }
 .brand { display: flex; flex-direction: column; line-height: 1.15; }
 .brand-name { font-weight: 700; font-size: 1.05rem; letter-spacing: 0.01em; }
-.brand-site { font-size: 0.75rem; opacity: 0.75; }
 .pills { display: flex; gap: 0.4rem; align-items: center; }
 .pill {
   font: inherit; font-size: 0.75rem; font-weight: 600;

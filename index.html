@@ -15,7 +15,6 @@
   <header class="topbar">
     <div class="brand">
       <span class="brand-name">FieldTrack</span>
-      <span class="brand-site">Mhara River Camp</span>
     </div>
     <div class="pills">
       <span id="net-status" class="pill offline" hidden>No signal</span>
@@ -32,7 +31,7 @@
 
         <div class="card loc-card">
           <div class="segmented" role="radiogroup" aria-label="Where was the animal?">
-            <button type="button" role="radio" data-mode="here" aria-checked="true">Where I am</button>
+            <button type="button" role="radio" data-mode="here" aria-checked="true">My location</button>
             <button type="button" role="radio" data-mode="mark" aria-checked="false">Mark on map</button>
           </div>
 
@@ -105,10 +104,10 @@
 
     <!-- Account -->
     <section id="view-sync" class="view">
-      <p class="muted intro">Sightings are saved on this phone first, then sent to the project automatically whenever there's signal.</p>
+      <p class="muted intro">Sightings are saved on this phone first, then synced automatically whenever there's signal.</p>
 
       <div id="sync-unconfigured" class="card" hidden>
-        <p>Sending isn't set up yet. Sightings are saved on this phone only.</p>
+        <p>Sync isn't set up yet. Sightings are saved on this phone only.</p>
       </div>
 
       <form id="signin-form" class="card stack" hidden>
@@ -125,7 +124,7 @@
         <p id="sync-detail"></p>
         <p id="sync-error" class="form-error" role="status"></p>
         <div class="row">
-          <button id="sync-now" class="primary" type="button">Send now</button>
+          <button id="sync-now" class="primary" type="button">Sync now</button>
           <button id="signout-btn" class="secondary" type="button">Log out</button>
         </div>
       </div>
